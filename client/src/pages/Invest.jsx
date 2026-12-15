@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, fmtTZS, fmtDate } from '../api.js';
+import { api, fmtTZS, fmtDate, addDays } from '../api.js';
 import { Icon, Btn, Card, Alert, Pill, Loading, Modal, Stat } from '../ui.jsx';
 
-export default function Invest({ me, refresh, t, lang, go }) {
+export default function Invest({ me, refresh, t, lang }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
@@ -34,7 +34,13 @@ export default function Invest({ me, refresh, t, lang, go }) {
     setOk('');
     try {
       const d = await api('/invest', { method: 'POST', body: { packageId: pick.id } });
-      setOk(d.message || t(`Investment of ${fmtTZS(pick.amount)} activated. Daily profit ${fmtTZS(pick.daily)}.`, `Uwekezaji wa ${fmtTZS(pick.amount)} umeanzishwa. Faida ya kila siku ${fmtTZS(pick.daily)}.`));
+      setOk(
+        d.message ||
+          t(
+            `Investment ${pick.name} activated. Daily profit ${fmtTZS(pick.profit)} enters your profit fund.`,
+            `Uwekezaji ${pick.name} umeanzishwa. Faida ya ${fmtTZS(pick.profit)} kwa siku inaingia kwenye mfuko wa faida.`
+          )
+      );
       setPick(null);
       await load();
       await refresh();
@@ -50,9 +56,10 @@ export default function Invest({ me, refresh, t, lang, go }) {
 
   const packages = (data && data.packages) || [];
   const invests = (data && data.invests) || [];
-  const active = invests.filter((i) => i.active);
-  const cycleDays = (data && data.cycleDays) || 30;
+  const active = invests.filter((i) => i.status === 'active');
   const user = (data && data.user) || me.user;
+  const cycleDays = (packages[0] && packages[0].cycleDays) || 30;
+  const totalEarned = invests.reduce((s, i) => s + (i.accruedDays || 0) * i.dailyProfit, 0);
 
   return (
     <div className="page">
@@ -61,8 +68,8 @@ export default function Invest({ me, refresh, t, lang, go }) {
           <h1>{t('Investment packages', 'Packages za uwekezaji')}</h1>
           <p className="muted small">
             {t(
-              `Capital (mtaji) stays in your account. Profit is paid every working day for ${cycleDays} days, and only profit can be withdrawn.`,
-              `Mtaji unabaki kwenye akaunti yako. Faida hulipwa kila siku ya kazi kwa siku ${cycleDays}, na kinachotolewa ni faida tu.`
+              `Capital (mtaji) stays in your account. Profit is paid into your profit fund every day for ${cycleDays} days, and only profit can be withdrawn.`,
+              `Mtaji unabaki kwenye akaunti yako. Faida huingia kwenye mfuko wa faida kila siku kwa siku ${cycleDays}, na kinachotolewa ni faida tu.`
             )}
           </p>
         </div>
@@ -75,37 +82,40 @@ export default function Invest({ me, refresh, t, lang, go }) {
       {err ? <Alert kind="error">{err}</Alert> : null}
 
       <div className="grid four">
-        <Stat label={t('Capital', 'Mtaji')} value={fmtTZS(user.balance)} sub={t('In account', 'Kwenye akaunti')} />
+        <Stat label={t('Capital', 'Mtaji')} value={fmtTZS(user.balance)} sub={t('In account', 'Kwenye akaunti')} icon="deposit" />
         <Stat label={t('Profit fund', 'Mfuko wa faida')} value={fmtTZS(user.profit)} sub={t('Withdrawable profit', 'Faida inayotolewa')} tone="gold" icon="withdraw" />
         <Stat label={t('Active investments', 'Uwekezaji hai')} value={String(active.length)} sub={`${invests.length} ${t('total', 'jumla')}`} tone="green" icon="invest" />
-        <Stat label={t('Daily profit (active)', 'Faida ya siku (hai)')} value={fmtTZS(active.reduce((s, i) => s + i.daily, 0))} sub={t('Working days only', 'Siku za kazi tu')} tone="gold" icon="coin" />
+        <Stat label={t('Daily profit (active)', 'Faida ya siku (hai)')} value={fmtTZS(active.reduce((s, i) => s + i.dailyProfit, 0))} sub={t('Paid every day', 'Hulipwa kila siku')} tone="gold" icon="coin" />
       </div>
 
       <Card
         title={t('Choose a package', 'Chagua package')}
-        subtitle={t('The amount is charged from your capital balance. Each package pays its profit for 30 working days.', 'Kiasi hutolewa kwenye salio la mtaji. Kila package hulipa faida yake kwa siku 30 za kazi.')}
+        subtitle={t(
+          'The capital is deducted from your capital balance and returned to the capital balance at the end of the cycle. Profit is paid into your profit fund.',
+          'Mtaji hutolewa kwenye salio la mtaji na kurudishwa kwenye salio la mtaji mwisho wa mzunguko. Faida hulipwa kwenye mfuko wa faida.'
+        )}
       >
         <div className="pkg-grid">
           {packages.map((p) => {
-            const can = user.balance >= p.amount;
+            const can = user.balance >= p.capital;
             return (
               <div className={`pkg-card ${can ? '' : 'locked'}`} key={p.id}>
                 <div className="pkg-head">
                   <span className="pkg-name">{p.name}</span>
-                  <span className="pill gold">{p.tag}</span>
+                  <span className="pill gold">{p.cycleDays} {t('days', 'siku')}</span>
                 </div>
-                <div className="pkg-price">{fmtTZS(p.amount)}</div>
+                <div className="pkg-price">{fmtTZS(p.capital)}</div>
                 <div className="pkg-row">
                   <span>{t('Daily profit', 'Faida kwa siku')}</span>
-                  <b className="amount-plus">{fmtTZS(p.daily)}</b>
+                  <b className="amount-plus">{fmtTZS(p.profit)}</b>
                 </div>
                 <div className="pkg-row">
                   <span>{t('Per week', 'Kwa wiki')}</span>
-                  <b>{fmtTZS(p.daily * 5)}</b>
+                  <b>{fmtTZS(p.profit * 7)}</b>
                 </div>
                 <div className="pkg-row">
-                  <span>{t('Total profit (30 days)', 'Jumla ya faida (siku 30)')}</span>
-                  <b>{fmtTZS(p.daily * 25)}</b>
+                  <span>{t('Total profit', 'Jumla ya faida')}</span>
+                  <b>{fmtTZS(p.totalProfit)}</b>
                 </div>
                 <Btn variant={can ? 'gold' : 'ghost'} disabled={!can || busy === 'invest'} onClick={() => setPick(p)}>
                   {can ? t('Invest now', 'Wekeza sasa') : t('Insufficient capital', 'Mtaji haitoshi')}
@@ -114,9 +124,18 @@ export default function Invest({ me, refresh, t, lang, go }) {
             );
           })}
         </div>
+        <p className="small muted">
+          {t('Total profit already earned from packages', 'Jumla ya faida iliyopatikana kwenye packages')}: <b>{fmtTZS(totalEarned)}</b>
+        </p>
       </Card>
 
-      <Card title={t('My investments', 'Uwekezaji wangu')} subtitle={t('Profit enters your profit fund automatically at the end of every working day (Monday - Friday).', 'Faida inaingia kwenye mfuko wa faida moja kwa moja mwisho wa kila siku ya kazi (Jumatatu - Ijumaa).')}>
+      <Card
+        title={t('My investments', 'Uwekezaji wangu')}
+        subtitle={t(
+          'Profit enters your profit fund automatically. When the cycle ends the capital returns to your capital balance.',
+          'Faida inaingia kwenye mfuko wa faida moja kwa moja. Mzunguko ukisha, mtaji unarudi kwenye salio la mtaji.'
+        )}
+      >
         {invests.length === 0 ? (
           <p className="muted small">{t('No investments yet. Choose a package above to start earning daily profit.', 'Bado huna uwekezaji. Chagua package hapo juu kuanza kupata faida ya kila siku.')}</p>
         ) : (
@@ -125,24 +144,28 @@ export default function Invest({ me, refresh, t, lang, go }) {
               <thead>
                 <tr>
                   <th>{t('Package', 'Package')}</th>
-                  <th className="right">{t('Amount', 'Kiasi')}</th>
+                  <th className="right">{t('Capital', 'Mtaji')}</th>
                   <th className="right">{t('Daily', 'Kwa siku')}</th>
                   <th className="right">{t('Earned', 'Faida iliyopatikana')}</th>
                   <th className="right">{t('Days paid', 'Siku zilizolipwa')}</th>
-                  <th>{t('Expires', 'Inaisha')}</th>
+                  <th>{t('Ends', 'Inaisha')}</th>
                   <th>{t('Status', 'Hali')}</th>
                 </tr>
               </thead>
               <tbody>
                 {invests.map((i) => (
                   <tr key={i.id}>
-                    <td><strong>{i.name}</strong></td>
-                    <td className="right">{fmtTZS(i.amount)}</td>
-                    <td className="right amount-plus">{fmtTZS(i.daily)}</td>
-                    <td className="right">{fmtTZS(i.earned)}</td>
-                    <td className="right">{i.daysPaid} / {i.cycleDays}</td>
-                    <td className="small">{fmtDate(i.expiresAt, lang)}</td>
-                    <td><Pill status={i.active ? 'completed' : 'pending'}>{i.active ? t('ACTIVE', 'HAI') : t('COMPLETED', 'IMEKAMILIKA')}</Pill></td>
+                    <td><strong>{i.packageName}</strong></td>
+                    <td className="right">{fmtTZS(i.capital)}</td>
+                    <td className="right amount-plus">{fmtTZS(i.dailyProfit)}</td>
+                    <td className="right">{fmtTZS((i.accruedDays || 0) * i.dailyProfit)}</td>
+                    <td className="right">{i.accruedDays || 0} / {i.days}</td>
+                    <td className="small">{fmtDate(addDays(i.startDate, i.days), lang)}</td>
+                    <td>
+                      <Pill status={i.status === 'active' ? 'completed' : 'pending'}>
+                        {i.status === 'active' ? t('ACTIVE', 'HAI') : t('COMPLETED', 'IMEKAMILIKA')}
+                      </Pill>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -155,12 +178,16 @@ export default function Invest({ me, refresh, t, lang, go }) {
         <Modal title={t('Confirm investment', 'Thibitisha uwekezaji')} onClose={() => busy !== 'invest' && setPick(null)}>
           <div className="summary">
             <div className="row between"><span>{t('Package', 'Package')}</span><b>{pick.name}</b></div>
-            <div className="row between"><span>{t('Amount from capital', 'Kiasi kutoka mtaji')}</span><b>{fmtTZS(pick.amount)}</b></div>
-            <div className="row between"><span>{t('Daily profit', 'Faida kwa siku')}</span><b className="amount-plus">{fmtTZS(pick.daily)}</b></div>
-            <div className="row between"><span>{t('Total profit (30 days)', 'Jumla ya faida (siku 30)')}</span><b>{fmtTZS(pick.daily * 25)}</b></div>
+            <div className="row between"><span>{t('Capital from your balance', 'Mtaji kutoka salio lako')}</span><b>{fmtTZS(pick.capital)}</b></div>
+            <div className="row between"><span>{t('Daily profit', 'Faida kwa siku')}</span><b className="amount-plus">{fmtTZS(pick.profit)}</b></div>
+            <div className="row between"><span>{t('Total profit', 'Jumla ya faida')}</span><b>{fmtTZS(pick.totalProfit)}</b></div>
+            <div className="row between"><span>{t('Your capital after paying', 'Mtaji wako baada ya kulipa')}</span><b>{fmtTZS(user.balance - pick.capital)}</b></div>
           </div>
           <Alert kind="info">
-            {t('Capital is not withdrawn; profit is paid out automatically on working days.', 'Mtaji hautolewa; faida hulipwa moja moja kwenye siku za kazi.')}
+            {t(
+              'The capital stays in the system for the whole cycle and returns to your capital balance when the cycle ends. Only profit can be withdrawn.',
+              'Mtaji unabaki kwenye mfumo kwa mzunguko mzima na unarudi kwenye salio la mtaji mzunguko ukisha. Kinachotolewa ni faida tu.'
+            )}
           </Alert>
           <div className="row mt">
             <Btn variant="gold" onClick={confirm} loading={busy === 'invest'}>
